@@ -68,26 +68,40 @@ for l in layers:
   [ -n "$layers" ] || return 1
 
   tmpdir=$(mktemp -d)
-  : > "$dest.tmp"
+  # Download all chunks of this file in parallel (single-stream GHCR from a
+  # residential node measured only ~13 MB/s; chunks are independent blobs).
+  local digests=() titles=()
   while IFS=$'\t' read -r digest title; do
-    part="$tmpdir/part-$i"
+    digests+=("$digest"); titles+=("$title")
+  done <<< "$layers"
+  local n=${#digests[@]}
+  local pids=()
+  for ((i = 0; i < n; i++)); do
     # NOTE: curl does not forward the Authorization header on the cross-host
     # redirect GHCR issues for blob downloads — that is expected; the
     # redirect target is a pre-signed URL.
-    if ! curl -fL --retry 3 -H "Authorization: Bearer $token" \
-           -o "$part" "https://ghcr.io/v2/${REG_REPO}/blobs/${digest}"; then
-      rm -rf "$tmpdir"; return 1
-    fi
-    want="${digest#sha256:}"
+    curl -fsSL --retry 3 -H "Authorization: Bearer $token" \
+         -o "$tmpdir/part-$i" "https://ghcr.io/v2/${REG_REPO}/blobs/${digests[$i]}" &
+    pids+=($!)
+  done
+  local fail=0 p
+  for p in "${pids[@]}"; do wait "$p" || fail=1; done
+  if [ "$fail" != 0 ]; then
+    log "chunk download failed: $tag"
+    rm -rf "$tmpdir"; return 1
+  fi
+  : > "$dest.tmp"
+  for ((i = 0; i < n; i++)); do
+    part="$tmpdir/part-$i"
+    want="${digests[$i]#sha256:}"
     got=$(sha256sum "$part" | awk '{print $1}')
     if [ "$got" != "$want" ]; then
-      log "sha256 mismatch: $tag layer $i ($title)"
+      log "sha256 mismatch: $tag layer $i (${titles[$i]})"
       rm -rf "$tmpdir"; return 1
     fi
     cat "$part" >> "$dest.tmp"
     rm -f "$part"
-    i=$((i + 1))
-  done <<< "$layers"
+  done
   rm -rf "$tmpdir"
 
   if [ "$(size_of "$dest.tmp")" != "$expected" ]; then
@@ -140,6 +154,6 @@ ensure_file "$CU/models/vae/minimax_h3_video_vae_fp16.safetensors" 5207808496 "m
 ensure_file "$CU/models/vae/minimax_h3_audio_vae_fp32.safetensors" 605254808 "minimax-h3-audio-vae-fp32" \
   "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" || exit 1
 
-log "all weights in place — starting ComfyUI on 0.0.0.0:8188"
+log "all weights in place — starting ComfyUI on [::]:8188 (dual-stack; Salad gateway requires IPv6)"
 cd "$CU"
-exec "$PY" main.py --listen 0.0.0.0 --port 8188 "$@"
+exec "$PY" main.py --listen :: --port 8188 "$@"

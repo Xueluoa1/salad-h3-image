@@ -39,6 +39,11 @@ name: salad-h3
 
 on:
   workflow_dispatch:
+    inputs:
+      build_weights:
+        description: "Also publish weight artifacts (false = env image only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -74,6 +79,7 @@ jobs:
 
   push-weights:
     name: Publish weights as GHCR chunk artifacts
+    if: inputs.build_weights
     runs-on: ubuntu-latest
     permissions:
       contents: read
