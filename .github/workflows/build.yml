@@ -1,0 +1,165 @@
+# salad-h3 — build the environment image and publish the H3 weights to GHCR.
+#
+# ============================ SHARED LAYOUT SPEC ============================
+# (kept byte-for-byte in sync with the spec comment at the top of entrypoint.sh —
+#  if you change anything here, change it there too)
+#
+# Weight artifacts live in ONE GHCR repository:  ghcr.io/xueluoa1/salad-h3-weights
+# One OCI artifact per weight file, artifact type:
+#     application/vnd.salad.h3-weights.v1
+# Tags and destinations (sizes are EXACT bytes, verified against HF LFS metadata):
+#     tag "s3-w4a8"                    -> models/diffusion_models/s3_w4a8.safetensors
+#                                         11434462056 bytes
+#     tag "qwen3vl-32b-abliterated-gguf"
+#                                      -> models/clip/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf
+#                                         12648274624 bytes
+#     tag "minimax-h3-video-vae-fp16"  -> models/vae/minimax_h3_video_vae_fp16.safetensors
+#                                         5207808496 bytes
+#     tag "minimax-h3-audio-vae-fp32"  -> models/vae/minimax_h3_audio_vae_fp32.safetensors
+#                                         605254808 bytes
+# Each artifact's layers are the file split into chunks of 3800 MiB
+# (3800 * 1024 * 1024 = 3984588800 bytes; last chunk smaller), named
+# part-00, part-01, ... in ascending order. oras push stores them as layers
+# in push order, each layer annotated org.opencontainers.image.title=<part name>.
+# entrypoint.sh downloads the layers sorted by that title (fallback: manifest
+# order), verifies every blob's sha256 against its manifest digest, then
+# concatenates the parts in order and verifies the total byte size.
+# The manifest's config blob is ignored by the consumer.
+# ============================================================================
+#
+# Assumes Dockerfile.env and entrypoint.sh sit next to this workflow's repo
+# root (build context = repo root). Adjust paths if they live in a subfolder.
+#
+# NOTE: GHCR packages are PRIVATE by default after the first push. The Salad
+# entrypoint pulls anonymously, so after the first successful run, set the
+# "salad-h3-weights" package (and "salad-h3", if Salad pulls it without
+# credentials) to Public in the GitHub package settings.
+
+name: salad-h3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-env:
+    name: Build + push environment image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ghcr.io/xueluoa1/salad-h3:latest
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.env
+          push: true
+          tags: ghcr.io/xueluoa1/salad-h3:latest
+
+  push-weights:
+    name: Publish weights as GHCR chunk artifacts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # The GGUF file is 12.65 GB; download + split peaks at ~25 GB, which
+      # exceeds a stock runner's free disk. Freeing the preinstalled
+      # toolchains first leaves ~35-40 GB, which fits.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
+      - name: Install oras
+        run: |
+          curl -fsSL https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz \
+            | tar -xz -C /tmp oras
+          sudo install -m 0755 /tmp/oras /usr/local/bin/oras
+          oras version
+
+      - name: Log in to GHCR (oras)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # Files are processed strictly one at a time: download -> verify size ->
+      # split -b 3800m -> oras push -> delete local copies before the next file.
+
+      - name: Push s3_w4a8.safetensors (tag s3-w4a8)
+        env:
+          HF_URL: https://huggingface.co/SulphurAI/Sulphur-3/resolve/main/quantized/s3_w4a8.safetensors
+          EXPECTED: "11434462056"
+          TAG: s3-w4a8
+          FNAME: s3_w4a8.safetensors
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o "$FNAME" "$HF_URL"
+          [ "$(stat -c%s "$FNAME")" = "$EXPECTED" ]
+          split -b 3800m -d -a 2 "$FNAME" part-
+          ls -la part-*
+          oras push --artifact-type application/vnd.salad.h3-weights.v1 \
+            "ghcr.io/xueluoa1/salad-h3-weights:$TAG" part-*
+          rm -f "$FNAME" part-*
+
+      - name: Push MiniMax-H3 text encoder GGUF (tag qwen3vl-32b-abliterated-gguf)
+        env:
+          HF_URL: https://huggingface.co/pottokao/MiniMax-H3-TextEncoder-16GB-abliterated-GGUF/resolve/main/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf
+          EXPECTED: "12648274624"
+          TAG: qwen3vl-32b-abliterated-gguf
+          FNAME: MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o "$FNAME" "$HF_URL"
+          [ "$(stat -c%s "$FNAME")" = "$EXPECTED" ]
+          split -b 3800m -d -a 2 "$FNAME" part-
+          ls -la part-*
+          oras push --artifact-type application/vnd.salad.h3-weights.v1 \
+            "ghcr.io/xueluoa1/salad-h3-weights:$TAG" part-*
+          rm -f "$FNAME" part-*
+
+      - name: Push minimax_h3_video_vae_fp16.safetensors (tag minimax-h3-video-vae-fp16)
+        env:
+          HF_URL: https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors
+          EXPECTED: "5207808496"
+          TAG: minimax-h3-video-vae-fp16
+          FNAME: minimax_h3_video_vae_fp16.safetensors
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o "$FNAME" "$HF_URL"
+          [ "$(stat -c%s "$FNAME")" = "$EXPECTED" ]
+          split -b 3800m -d -a 2 "$FNAME" part-
+          ls -la part-*
+          oras push --artifact-type application/vnd.salad.h3-weights.v1 \
+            "ghcr.io/xueluoa1/salad-h3-weights:$TAG" part-*
+          rm -f "$FNAME" part-*
+
+      - name: Push minimax_h3_audio_vae_fp32.safetensors (tag minimax-h3-audio-vae-fp32)
+        env:
+          HF_URL: https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors
+          EXPECTED: "605254808"
+          TAG: minimax-h3-audio-vae-fp32
+          FNAME: minimax_h3_audio_vae_fp32.safetensors
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o "$FNAME" "$HF_URL"
+          [ "$(stat -c%s "$FNAME")" = "$EXPECTED" ]
+          split -b 3800m -d -a 2 "$FNAME" part-
+          ls -la part-*
+          oras push --artifact-type application/vnd.salad.h3-weights.v1 \
+            "ghcr.io/xueluoa1/salad-h3-weights:$TAG" part-*
+          rm -f "$FNAME" part-*
