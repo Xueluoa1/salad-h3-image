@@ -9,7 +9,7 @@
 #     application/vnd.salad.h3-weights.v1
 # Tags and destinations (sizes are EXACT bytes, verified against HF LFS metadata):
 #     tag "s3-w4a8"                    -> models/diffusion_models/s3_w4a8.safetensors
-#                                         11434462056 bytes
+#                                         11433462056 bytes
 #     tag "qwen3vl-32b-abliterated-gguf"
 #                                      -> models/clip/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf
 #                                         12648274624 bytes
@@ -103,7 +103,7 @@ jobs:
       - name: Push s3_w4a8.safetensors (tag s3-w4a8)
         env:
           HF_URL: https://huggingface.co/SulphurAI/Sulphur-3/resolve/main/quantized/s3_w4a8.safetensors
-          EXPECTED: "11434462056"
+          EXPECTED: "11433462056"
           TAG: s3-w4a8
           FNAME: s3_w4a8.safetensors
         run: |

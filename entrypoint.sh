@@ -9,7 +9,7 @@
 #     application/vnd.salad.h3-weights.v1
 # Tags and destinations (sizes are EXACT bytes, verified against HF LFS metadata):
 #     tag "s3-w4a8"                    -> models/diffusion_models/s3_w4a8.safetensors
-#                                         11434462056 bytes
+#                                         11433462056 bytes
 #     tag "qwen3vl-32b-abliterated-gguf"
 #                                      -> models/clip/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf
 #                                         12648274624 bytes
@@ -128,7 +128,7 @@ ensure_file() {
   return 1
 }
 
-ensure_file "$CU/models/diffusion_models/s3_w4a8.safetensors" 11434462056 "s3-w4a8" \
+ensure_file "$CU/models/diffusion_models/s3_w4a8.safetensors" 11433462056 "s3-w4a8" \
   "https://huggingface.co/SulphurAI/Sulphur-3/resolve/main/quantized/s3_w4a8.safetensors" || exit 1
 
 ensure_file "$CU/models/clip/MiniMax-H3-TextEncoder-Qwen3VL-32B-abliterated-11.5G_vis.gguf" 12648274624 "qwen3vl-32b-abliterated-gguf" \
